@@ -1,0 +1,26 @@
+{
+  "summary": {
+    "total": 1,
+    "passed": 0,
+    "accuracy": 0.0,
+    "median_latency_s": 10.737399041987373,
+    "input_tokens": 6242,
+    "output_tokens": 811,
+    "est_cost_usd": 0.030891000000000002,
+    "model": "claude-sonnet-5",
+    "backend": "duckdb",
+    "ran_at": "2026-08-15T02:06:48.529502+00:00"
+  },
+  "cases": [
+    {
+      "id": "diabetics-count",
+      "ok": false,
+      "reason": "scalar 0 != 98",
+      "sql": "SELECT COUNT(DISTINCT PATIENT) AS patients_with_diabetes_type_2 FROM conditions WHERE DESCRIPTION = 'Diabetes mellitus type 2' LIMIT 1000",
+      "latency_s": 10.737399041987373,
+      "attempts": 1,
+      "input_tokens": 6242,
+      "output_tokens": 811
+    }
+  ]
+}

@@ -9,4 +9,3 @@ data/
 .ruff_cache/
 dist/
 *.egg-info/
-eval/results/

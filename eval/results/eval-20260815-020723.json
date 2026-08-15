@@ -1,0 +1,26 @@
+{
+  "summary": {
+    "total": 1,
+    "passed": 1,
+    "accuracy": 1.0,
+    "median_latency_s": 10.613943958989694,
+    "input_tokens": 6534,
+    "output_tokens": 779,
+    "est_cost_usd": 0.031287,
+    "model": "claude-sonnet-5",
+    "backend": "duckdb",
+    "ran_at": "2026-08-15T02:07:23.439677+00:00"
+  },
+  "cases": [
+    {
+      "id": "diabetics-count",
+      "ok": true,
+      "reason": "",
+      "sql": "SELECT COUNT(DISTINCT PATIENT) AS patients_with_t2dm FROM conditions WHERE DESCRIPTION ILIKE 'Diabetes mellitus type 2%' AND DESCRIPTION NOT ILIKE '%due to%' LIMIT 1000",
+      "latency_s": 10.613943958989694,
+      "attempts": 1,
+      "input_tokens": 6534,
+      "output_tokens": 779
+    }
+  ]
+}

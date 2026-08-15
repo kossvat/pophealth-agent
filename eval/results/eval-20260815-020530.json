@@ -1,0 +1,216 @@
+{
+  "summary": {
+    "total": 20,
+    "passed": 19,
+    "accuracy": 0.95,
+    "median_latency_s": 7.958455937499821,
+    "input_tokens": 122205,
+    "output_tokens": 11418,
+    "est_cost_usd": 0.537885,
+    "model": "claude-sonnet-5",
+    "backend": "duckdb",
+    "ran_at": "2026-08-15T02:05:30.184056+00:00"
+  },
+  "cases": [
+    {
+      "id": "total-patients",
+      "ok": true,
+      "reason": "",
+      "sql": "SELECT COUNT(*) AS patient_count FROM patients LIMIT 1000",
+      "latency_s": 6.665108249988407,
+      "attempts": 1,
+      "input_tokens": 5886,
+      "output_tokens": 266
+    },
+    {
+      "id": "living-patients",
+      "ok": true,
+      "reason": "",
+      "sql": "SELECT COUNT(*) AS alive_patient_count FROM patients WHERE DEATHDATE IS NULL LIMIT 1000",
+      "latency_s": 6.828749833002803,
+      "attempts": 1,
+      "input_tokens": 5916,
+      "output_tokens": 404
+    },
+    {
+      "id": "gender-split",
+      "ok": true,
+      "reason": "",
+      "sql": "SELECT GENDER, COUNT(*) AS patient_count FROM patients GROUP BY GENDER ORDER BY GENDER LIMIT 1000",
+      "latency_s": 6.794211167012691,
+      "attempts": 1,
+      "input_tokens": 5970,
+      "output_tokens": 384
+    },
+    {
+      "id": "top5-conditions",
+      "ok": true,
+      "reason": "",
+      "sql": "SELECT DESCRIPTION AS diagnosis, COUNT(DISTINCT PATIENT) AS patient_count FROM conditions GROUP BY DESCRIPTION ORDER BY patient_count DESC LIMIT 5",
+      "latency_s": 9.22414312500041,
+      "attempts": 1,
+      "input_tokens": 6212,
+      "output_tokens": 741
+    },
+    {
+      "id": "diabetics-count",
+      "ok": false,
+      "reason": "scalar 160 != 98",
+      "sql": "SELECT COUNT(DISTINCT PATIENT) AS patients_with_type2_diabetes FROM conditions WHERE CODE = 44054006 OR DESCRIPTION ILIKE '%type 2 diabetes%' LIMIT 1000",
+      "latency_s": 8.587427459002356,
+      "attempts": 1,
+      "input_tokens": 6177,
+      "output_tokens": 590
+    },
+    {
+      "id": "metformin-patients",
+      "ok": true,
+      "reason": "",
+      "sql": "SELECT COUNT(DISTINCT PATIENT) AS patients_prescribed_metformin FROM medications WHERE LOWER(DESCRIPTION) LIKE '%metformin%' LIMIT 1000",
+      "latency_s": 8.962100125005236,
+      "attempts": 1,
+      "input_tokens": 6165,
+      "output_tokens": 641
+    },
+    {
+      "id": "diabetic-hypertension-overlap",
+      "ok": true,
+      "reason": "",
+      "sql": "WITH t2dm_patients AS (SELECT DISTINCT PATIENT FROM conditions WHERE DESCRIPTION ILIKE '%diabetes%type 2%'), htn_patients AS (SELECT DISTINCT PATIENT FROM conditions WHERE DESCRIPTION ILIKE '%hypertension%') SELECT COUNT(*) AS patients_with_both_t2dm_and_hypertension FROM t2dm_patients INNER JOIN htn_patients USING (PATIENT) LIMIT 1000",
+      "latency_s": 10.675369250006042,
+      "attempts": 1,
+      "input_tokens": 6348,
+      "output_tokens": 901
+    },
+    {
+      "id": "encounters-by-class",
+      "ok": true,
+      "reason": "",
+      "sql": "SELECT ENCOUNTERCLASS, COUNT(*) AS encounter_count FROM encounters GROUP BY ENCOUNTERCLASS ORDER BY encounter_count DESC LIMIT 1000",
+      "latency_s": 9.71612958300102,
+      "attempts": 1,
+      "input_tokens": 6182,
+      "output_tokens": 766
+    },
+    {
+      "id": "avg-encounter-cost-emergency",
+      "ok": true,
+      "reason": "",
+      "sql": "SELECT ROUND(AVG(TOTAL_CLAIM_COST), 2) AS avg_total_claim_cost FROM encounters WHERE ENCOUNTERCLASS = 'emergency' LIMIT 1000",
+      "latency_s": 6.023841957998229,
+      "attempts": 1,
+      "input_tokens": 6052,
+      "output_tokens": 351
+    },
+    {
+      "id": "top3-cities",
+      "ok": true,
+      "reason": "",
+      "sql": "SELECT CITY, COUNT(Id) AS patient_count FROM patients GROUP BY CITY ORDER BY patient_count DESC LIMIT 3",
+      "latency_s": 8.31999899999937,
+      "attempts": 1,
+      "input_tokens": 6041,
+      "output_tokens": 621
+    },
+    {
+      "id": "active-conditions",
+      "ok": true,
+      "reason": "",
+      "sql": "SELECT COUNT(*) AS active_condition_count FROM conditions WHERE STOP IS NULL LIMIT 1000",
+      "latency_s": 7.26359550000052,
+      "attempts": 1,
+      "input_tokens": 6007,
+      "output_tokens": 414
+    },
+    {
+      "id": "immunized-patients",
+      "ok": true,
+      "reason": "",
+      "sql": "SELECT COUNT(DISTINCT PATIENT) AS distinct_patients_with_flu_vaccine FROM immunizations WHERE DESCRIPTION ILIKE '%influenza%' LIMIT 1000",
+      "latency_s": 8.090646249998827,
+      "attempts": 1,
+      "input_tokens": 6214,
+      "output_tokens": 667
+    },
+    {
+      "id": "elderly-alive",
+      "ok": true,
+      "reason": "",
+      "sql": "SELECT COUNT(*) AS alive_patients_born_before_1960 FROM patients WHERE BIRTHDATE < CAST('1960-01-01' AS DATE) AND DEATHDATE IS NULL LIMIT 1000",
+      "latency_s": 5.692055707986583,
+      "attempts": 1,
+      "input_tokens": 5989,
+      "output_tokens": 360
+    },
+    {
+      "id": "avg-bmi",
+      "ok": true,
+      "reason": "",
+      "sql": "SELECT ROUND(AVG(CAST(VALUE AS DOUBLE)), 1) AS avg_bmi FROM observations WHERE DESCRIPTION = 'Body mass index (BMI) [Ratio]' LIMIT 1000",
+      "latency_s": 7.826265625000815,
+      "attempts": 1,
+      "input_tokens": 6136,
+      "output_tokens": 528
+    },
+    {
+      "id": "er-2025",
+      "ok": true,
+      "reason": "",
+      "sql": "SELECT COUNT(*) AS emergency_encounters_2025 FROM encounters WHERE ENCOUNTERCLASS = 'emergency' AND START >= CAST('2025-01-01' AS TIMESTAMP) AND START < CAST('2026-01-01' AS TIMESTAMP) LIMIT 1000",
+      "latency_s": 6.275085792003665,
+      "attempts": 1,
+      "input_tokens": 6078,
+      "output_tokens": 440
+    },
+    {
+      "id": "top5-medications",
+      "ok": true,
+      "reason": "",
+      "sql": "SELECT DESCRIPTION AS medication, COUNT(DISTINCT PATIENT) AS distinct_patient_count FROM medications GROUP BY DESCRIPTION ORDER BY distinct_patient_count DESC LIMIT 5",
+      "latency_s": 9.35387575000641,
+      "attempts": 1,
+      "input_tokens": 6264,
+      "output_tokens": 808
+    },
+    {
+      "id": "asthma-under-18",
+      "ok": true,
+      "reason": "",
+      "sql": "SELECT COUNT(DISTINCT c.PATIENT) AS patients_diagnosed_asthma_before_18 FROM conditions AS c JOIN patients AS p ON c.PATIENT = p.Id WHERE c.DESCRIPTION ILIKE '%asthma%' AND c.START < (p.BIRTHDATE + INTERVAL '18' YEAR) LIMIT 1000",
+      "latency_s": 10.070330542002921,
+      "attempts": 1,
+      "input_tokens": 6259,
+      "output_tokens": 885
+    },
+    {
+      "id": "wellness-by-year",
+      "ok": true,
+      "reason": "",
+      "sql": "WITH years AS (SELECT UNNEST(GENERATE_SERIES(2020, 2025)) AS year), wellness_encounters AS (SELECT CAST(EXTRACT(YEAR FROM START) AS INT) AS year, COUNT(*) AS encounter_count FROM encounters WHERE ENCOUNTERCLASS = 'wellness' AND EXTRACT(YEAR FROM START) BETWEEN 2020 AND 2025 GROUP BY EXTRACT(YEAR FROM START)) SELECT y.year, COALESCE(w.encounter_count, 0) AS wellness_encounter_count FROM years AS y LEFT JOIN wellness_encounters AS w ON y.year = w.year ORDER BY y.year LIMIT 1000",
+      "latency_s": 9.559183332996326,
+      "attempts": 1,
+      "input_tokens": 6319,
+      "output_tokens": 803
+    },
+    {
+      "id": "deaths-since-2020",
+      "ok": true,
+      "reason": "",
+      "sql": "SELECT COUNT(DISTINCT Id) AS patients_died_since_2020 FROM patients WHERE NOT DEATHDATE IS NULL AND DEATHDATE >= CAST('2020-01-01' AS DATE) LIMIT 1000",
+      "latency_s": 6.982784582985914,
+      "attempts": 1,
+      "input_tokens": 6003,
+      "output_tokens": 432
+    },
+    {
+      "id": "allergy-patients",
+      "ok": true,
+      "reason": "",
+      "sql": "SELECT COUNT(DISTINCT PATIENT) AS patients_with_allergies FROM allergies LIMIT 1000",
+      "latency_s": 6.975243250009953,
+      "attempts": 1,
+      "input_tokens": 5987,
+      "output_tokens": 416
+    }
+  ]
+}

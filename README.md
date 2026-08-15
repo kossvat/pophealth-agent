@@ -80,7 +80,20 @@ ground-truth SQL executed on the same backend, and writes a JSON report to
 `eval/results/`. Metrics: accuracy, attempts per question, median latency, token usage,
 estimated cost.
 
-Current results: see `eval/results/` (checked in after each significant agent change).
+Measured results (claude-sonnet-5, DuckDB backend, 1,146 synthetic patients,
+20 questions):
+
+| Run | Accuracy | Median latency | Cost / run |
+|-----|----------|----------------|------------|
+| Initial | 19/20 (95%) | 8.0s | $0.54 |
+| After schema-card fix | 20/20 (100%) | 7.6s | $0.54 |
+
+The one initial failure was instructive: the agent matched diagnosis names by
+substring and swept in complication conditions ("Neuropathy due to type 2 diabetes
+mellitus"), then over-corrected to exact equality and got zero rows, because Synthea
+descriptions carry SNOMED semantic tag suffixes like "(disorder)". The fix was not a
+bigger model but a better schema card: documenting the value format next to the column.
+Every question resolved on the first SQL attempt in both runs.
 
 ## Tests
 
