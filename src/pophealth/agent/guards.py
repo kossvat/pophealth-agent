@@ -24,6 +24,7 @@ from dataclasses import dataclass
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.dialects.dialect import Dialect
 
 _FORBIDDEN_NAMES = [
     "Insert",
@@ -167,15 +168,15 @@ def _parse_and_check(
     if not isinstance(root, (exp.Select, *_SET_OP_TYPES)):
         return GuardResult(ok=False, sql=sql, error="Only SELECT queries are allowed")
 
-    allowed = {t.lower() for t in allowed_tables} if allowed_tables is not None else None
-
-    err = _check_scoped(root, allowed, dialect)
+    err = _check_scoped(root, allowed_tables, dialect)
     if err:
         return GuardResult(ok=False, sql=sql, error=err)
     return root
 
 
-def _check_scoped(root: exp.Expression, allowed: set[str] | None, dialect: str) -> str | None:
+def _check_scoped(
+    root: exp.Expression, allowed_tables: set[str] | None, dialect: str
+) -> str | None:
     """Iterative walk with lexical CTE scoping (explicit stack: deep but
     parseable expression trees must fail a check, not blow the call stack).
 
@@ -184,8 +185,27 @@ def _check_scoped(root: exp.Expression, allowed: set[str] | None, dialect: str) 
     CTE may always reference itself). This blocks the shadowing exploit where
     `WITH payroll AS (SELECT * FROM payroll) ...` resolves the inner reference
     to a physical table outside the allowlist.
+
+    Scope keys use dialect identifier normalization, NOT blanket lowercasing:
+    on Snowflake, quoted identifiers are case-sensitive, so `WITH "payroll"`
+    and physical `PAYROLL` must never be conflated. DuckDB matches all
+    identifiers case-insensitively, so keys are casefolded there.
     """
-    self_ref_ok_without_keyword = dialect == "snowflake"
+    dialect_obj = Dialect.get_or_raise(dialect)
+    case_sensitive = dialect == "snowflake"
+
+    def ident_key(ident: exp.Identifier) -> str:
+        name = dialect_obj.normalize_identifier(ident.copy()).name
+        return name if case_sensitive else name.lower()
+
+    def name_key(name: str) -> str:
+        # Allowlist entries and bare alias strings are treated as unquoted names.
+        return ident_key(exp.to_identifier(name, quoted=False))
+
+    allowed = (
+        {name_key(t) for t in allowed_tables} if allowed_tables is not None else None
+    )
+    self_ref_ok_without_keyword = case_sensitive
     stack: list[tuple[exp.Expression, frozenset[str]]] = [(root, frozenset())]
     while stack:
         node, visible = stack.pop()
@@ -197,7 +217,7 @@ def _check_scoped(root: exp.Expression, allowed: set[str] | None, dialect: str) 
                 # LATERAL over a function (query_table & co) sidesteps Table checks
                 return f"LATERAL over a non-subquery is not allowed: {node.sql()}"
         if isinstance(node, exp.Table):
-            err = _check_table(node, allowed, set(visible))
+            err = _check_table(node, allowed, visible, ident_key)
             if err:
                 return err
         if isinstance(node, (exp.Func, exp.Anonymous)):
@@ -211,7 +231,12 @@ def _check_scoped(root: exp.Expression, allowed: set[str] | None, dialect: str) 
         if with_node is not None:
             allow_self = bool(with_node.args.get("recursive")) or self_ref_ok_without_keyword
             for cte in with_node.expressions:
-                alias = cte.alias_or_name.lower()
+                alias_node = cte.args.get("alias")
+                alias_ident = getattr(alias_node, "this", None)
+                if isinstance(alias_ident, exp.Identifier):
+                    alias = ident_key(alias_ident)
+                else:
+                    alias = name_key(cte.alias_or_name)
                 inner_visible = frozenset(local | {alias}) if allow_self else frozenset(local)
                 stack.append((cte.this, inner_visible))
                 local.add(alias)
@@ -229,13 +254,18 @@ def _check_scoped(root: exp.Expression, allowed: set[str] | None, dialect: str) 
     return None
 
 
-def _check_table(node: exp.Table, allowed: set[str] | None, cte_names: set[str]) -> str | None:
+def _check_table(
+    node: exp.Table,
+    allowed: set[str] | None,
+    cte_names: frozenset[str],
+    ident_key,
+) -> str | None:
     if node.args.get("db") or node.args.get("catalog"):
         return f"Qualified table reference not allowed: {node.sql()}"
     if not isinstance(node.this, exp.Identifier):
         # read_csv(...), stages, quoted-path shorthand, etc.
         return f"Only plain table references are allowed, got: {node.sql()}"
-    name = node.name.lower()
+    name = ident_key(node.this)
     if name in cte_names:
         return None
     if allowed is not None and name not in allowed:

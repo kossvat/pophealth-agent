@@ -157,6 +157,22 @@ def test_recursive_cte_passes():
     assert check(sql, ALLOWED).ok
 
 
+def test_snowflake_quoted_cte_cannot_shadow_physical_table():
+    # Snowflake: quoted "payroll" and unquoted PAYROLL are DIFFERENT names.
+    # The CTE body reads the physical PAYROLL table; must be rejected.
+    sql = 'WITH "payroll" AS (SELECT * FROM PAYROLL) SELECT * FROM "payroll"'
+    assert not validate_sql(sql, "snowflake", allowed_tables=ALLOWED).ok
+
+
+def test_snowflake_quoted_allowlist_case():
+    # Unquoted patients normalizes to PATIENTS and matches the allowlist;
+    # quoted lowercase "patients" is a different identifier and must not.
+    assert validate_sql("SELECT * FROM patients", "snowflake", allowed_tables=ALLOWED).ok
+    assert not validate_sql(
+        'SELECT * FROM "patients"', "snowflake", allowed_tables=ALLOWED
+    ).ok
+
+
 def test_snowflake_keywordless_recursive_cte_passes():
     # Snowflake makes the RECURSIVE keyword optional; self-reference is legit there.
     sql = (
