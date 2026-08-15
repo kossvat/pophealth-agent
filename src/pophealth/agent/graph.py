@@ -46,7 +46,7 @@ class AgentState(TypedDict, total=False):
 
 def build_graph(backend: Backend, settings: Settings | None = None):
     settings = settings or get_settings()
-    llm = ChatAnthropic(model=settings.model, max_tokens=2000, temperature=0)
+    llm = ChatAnthropic(model=settings.model, max_tokens=2000)
     schema_card = build_schema_card(backend)
 
     def _track(state: AgentState, response) -> dict:
