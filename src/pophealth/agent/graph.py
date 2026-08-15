@@ -65,7 +65,11 @@ def build_graph(backend: Backend, settings: Settings | None = None):
                 ),
             ]
         )
-        return {"plan": response.content, "schema_card": schema_card, **_track(state, response)}
+        return {
+            "plan": _content_text(response.content),
+            "schema_card": schema_card,
+            **_track(state, response),
+        }
 
     def sql_node(state: AgentState) -> dict:
         error_context = ""
@@ -86,7 +90,7 @@ def build_graph(backend: Backend, settings: Settings | None = None):
                 ),
             ]
         )
-        sql = _strip_fences(response.content)
+        sql = _strip_fences(_content_text(response.content))
         return {
             "sql": sql,
             "error": None,
@@ -132,7 +136,7 @@ def build_graph(backend: Backend, settings: Settings | None = None):
                 ),
             ]
         )
-        return {"answer": response.content, **_track(state, response)}
+        return {"answer": _content_text(response.content), **_track(state, response)}
 
     def after_guard(state: AgentState) -> Literal["execute", "sql_gen", "answer"]:
         if not state.get("error"):
@@ -173,6 +177,19 @@ def ask(app, question: str, thread_id: str = "cli") -> AgentState:
     )
     state["latency_s"] = time.perf_counter() - start
     return state
+
+
+def _content_text(content) -> str:
+    """LangChain message content is either a string or a list of content blocks."""
+    if isinstance(content, str):
+        return content
+    parts = []
+    for block in content:
+        if isinstance(block, str):
+            parts.append(block)
+        elif isinstance(block, dict) and block.get("type") == "text":
+            parts.append(block.get("text", ""))
+    return "".join(parts)
 
 
 def _strip_fences(text: str) -> str:

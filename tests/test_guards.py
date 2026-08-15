@@ -70,3 +70,13 @@ def test_garbage_rejected():
 
 def test_empty_rejected():
     assert not validate_sql("", DIALECT).ok
+
+
+def test_content_text_handles_blocks():
+    from pophealth.agent.graph import _content_text
+
+    assert _content_text("SELECT 1") == "SELECT 1"
+    assert _content_text([{"type": "text", "text": "SELECT"}, {"type": "text", "text": " 1"}]) == (
+        "SELECT 1"
+    )
+    assert _content_text([{"type": "tool_use", "id": "x"}, "raw"]) == "raw"

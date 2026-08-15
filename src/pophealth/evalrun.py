@@ -70,10 +70,13 @@ def run_eval(questions_file: Path | None = None, limit: int | None = None) -> di
     try:
         graph = build_graph(backend)
         for case in cases_spec:
-            state = ask(graph, case["question"], thread_id=f"eval-{case['id']}")
+            try:
+                state = ask(graph, case["question"], thread_id=f"eval-{case['id']}")
+            except Exception as e:  # one crashed case must not kill the paid run
+                state = {"error": f"agent exception: {e}", "attempts": 0}
             reason = ""
             if state.get("error") or not state.get("sql"):
-                ok, reason = False, state.get("error", "no sql produced")
+                ok, reason = False, state.get("error") or "no sql produced"
             else:
                 truth = backend.run_query(case["check_sql"])
                 ok, reason = _compare(
