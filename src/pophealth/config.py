@@ -19,7 +19,8 @@ def _env(name: str, default: str = "") -> str:
 class Settings:
     backend: str = field(default_factory=lambda: _env("POPHEALTH_BACKEND", "duckdb"))
     duckdb_path: Path = field(
-        default_factory=lambda: PROJECT_ROOT / _env("POPHEALTH_DUCKDB_PATH", "data/pophealth.duckdb")
+        default_factory=lambda: PROJECT_ROOT
+        / _env("POPHEALTH_DUCKDB_PATH", "data/pophealth.duckdb")
     )
     model: str = field(default_factory=lambda: _env("POPHEALTH_MODEL", "claude-sonnet-5"))
     max_sql_attempts: int = 3

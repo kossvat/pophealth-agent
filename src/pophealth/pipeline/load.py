@@ -34,7 +34,9 @@ TABLES = [
 PII_COLUMNS = {"SSN", "DRIVERS", "PASSPORT"}
 
 
-def load_duckdb(backend: DuckDBBackend, csv_dir: Path, tables: list[str] | None = None) -> list[str]:
+def load_duckdb(
+    backend: DuckDBBackend, csv_dir: Path, tables: list[str] | None = None
+) -> list[str]:
     loaded = []
     for table in tables or TABLES:
         csv_path = csv_dir / f"{table}.csv"

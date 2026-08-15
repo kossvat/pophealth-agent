@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import statistics
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
@@ -106,9 +106,9 @@ def run_eval(questions_file: Path | None = None, limit: int | None = None) -> di
         "est_cost_usd": tin / 1e6 * PRICE_IN_PER_MTOK + tout / 1e6 * PRICE_OUT_PER_MTOK,
         "model": settings.model,
         "backend": settings.backend,
-        "ran_at": datetime.now(timezone.utc).isoformat(),
+        "ran_at": datetime.now(UTC).isoformat(),
     }
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    out_path = RESULTS_DIR / f"eval-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}.json"
+    out_path = RESULTS_DIR / f"eval-{datetime.now(UTC):%Y%m%d-%H%M%S}.json"
     out_path.write_text(json.dumps({"summary": summary, "cases": results}, indent=2))
     return {"summary": summary, "cases": results}
