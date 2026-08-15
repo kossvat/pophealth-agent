@@ -59,9 +59,15 @@ def _compare(match: str, agent_rows: list[tuple], truth_rows: list[tuple]) -> tu
     return False, f"unknown match mode: {match}"
 
 
-def run_eval(questions_file: Path | None = None, limit: int | None = None) -> dict:
+def run_eval(
+    questions_file: Path | None = None,
+    limit: int | None = None,
+    only: str | None = None,
+) -> dict:
     settings = get_settings()
     cases_spec = yaml.safe_load((questions_file or DEFAULT_QUESTIONS).read_text())
+    if only:
+        cases_spec = [c for c in cases_spec if c["id"] == only]
     if limit:
         cases_spec = cases_spec[:limit]
 

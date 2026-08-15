@@ -13,7 +13,9 @@ TABLE_HINTS = {
     "encounters": "Clinical visits. PATIENT references patients.Id. Has START/STOP timestamps, "
     "ENCOUNTERCLASS (ambulatory, emergency, inpatient, wellness, urgentcare), and costs.",
     "conditions": "Diagnoses with SNOMED CODE and DESCRIPTION. PATIENT and ENCOUNTER foreign keys. "
-    "START/STOP dates; STOP is empty for active conditions.",
+    "START/STOP dates; STOP is empty for active conditions. DESCRIPTION values carry a SNOMED "
+    "semantic tag suffix, e.g. 'Diabetes mellitus type 2 (disorder)', 'Stress (finding)': "
+    "match names with ILIKE '%...%', not equality.",
     "medications": "Prescriptions with RxNorm CODE and DESCRIPTION, START/STOP, "
     "PATIENT/ENCOUNTER foreign keys, DISPENSES and cost columns.",
     "observations": "Vitals and lab results. LOINC CODE, DESCRIPTION, VALUE, UNITS. "

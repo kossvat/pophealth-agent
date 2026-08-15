@@ -25,7 +25,9 @@
     GROUP BY DESCRIPTION ORDER BY n DESC, DESCRIPTION LIMIT 5
 
 - id: diabetics-count
-  question: How many distinct patients have ever been diagnosed with type 2 diabetes?
+  question: >
+    How many distinct patients have the primary diagnosis "Diabetes mellitus type 2"
+    itself on record (not counting complication conditions caused by it)?
   match: scalar
   check_sql: >
     SELECT COUNT(DISTINCT PATIENT) FROM conditions

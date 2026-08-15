@@ -93,11 +93,12 @@ def ask(
 def eval(
     questions_file: Path = typer.Option(None, help="Eval questions YAML"),
     limit: int = typer.Option(0, help="Run only the first N questions (0 = all)"),
+    only: str = typer.Option(None, help="Run a single question by id"),
 ):
     """Run the text-to-SQL eval set and report accuracy/latency/cost."""
     from pophealth.evalrun import run_eval
 
-    results = run_eval(questions_file=questions_file, limit=limit or None)
+    results = run_eval(questions_file=questions_file, limit=limit or None, only=only)
     table = Table(title="Eval results")
     table.add_column("id")
     table.add_column("ok")
