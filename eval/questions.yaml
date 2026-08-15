@@ -78,3 +78,61 @@
   check_sql: >
     SELECT COUNT(DISTINCT PATIENT) FROM immunizations
     WHERE DESCRIPTION ILIKE '%influenza%'
+
+- id: elderly-alive
+  question: How many patients born before January 1, 1960 are still alive?
+  match: scalar
+  check_sql: >
+    SELECT COUNT(*) FROM patients
+    WHERE BIRTHDATE < DATE '1960-01-01' AND DEATHDATE IS NULL
+
+- id: avg-bmi
+  question: >
+    What is the average value of "Body mass index (BMI) [Ratio]" observations,
+    rounded to 1 decimal?
+  match: scalar
+  check_sql: >
+    SELECT ROUND(AVG(CAST(VALUE AS DOUBLE)), 1) FROM observations
+    WHERE DESCRIPTION = 'Body mass index (BMI) [Ratio]'
+
+- id: er-2025
+  question: How many emergency encounters started in 2025?
+  match: scalar
+  check_sql: >
+    SELECT COUNT(*) FROM encounters
+    WHERE ENCOUNTERCLASS = 'emergency' AND YEAR(START) = 2025
+
+- id: top5-medications
+  question: >
+    What are the 5 most prescribed medications by number of distinct patients,
+    with those counts?
+  match: set
+  check_sql: >
+    SELECT DESCRIPTION, COUNT(DISTINCT PATIENT) AS n FROM medications
+    GROUP BY DESCRIPTION ORDER BY n DESC, DESCRIPTION LIMIT 5
+
+- id: asthma-under-18
+  question: How many distinct patients were diagnosed with asthma before their 18th birthday?
+  match: scalar
+  check_sql: >
+    SELECT COUNT(DISTINCT c.PATIENT) FROM conditions c
+    JOIN patients p ON c.PATIENT = p.Id
+    WHERE c.DESCRIPTION ILIKE '%asthma%' AND c.START < p.BIRTHDATE + INTERVAL 18 YEAR
+
+- id: wellness-by-year
+  question: How many wellness encounters started in each year from 2020 through 2025?
+  match: set
+  check_sql: >
+    SELECT YEAR(START) AS y, COUNT(*) FROM encounters
+    WHERE ENCOUNTERCLASS = 'wellness' AND YEAR(START) BETWEEN 2020 AND 2025
+    GROUP BY y ORDER BY y
+
+- id: deaths-since-2020
+  question: How many patients died on or after January 1, 2020?
+  match: scalar
+  check_sql: SELECT COUNT(*) FROM patients WHERE DEATHDATE >= DATE '2020-01-01'
+
+- id: allergy-patients
+  question: How many distinct patients have at least one recorded allergy?
+  match: scalar
+  check_sql: SELECT COUNT(DISTINCT PATIENT) FROM allergies
