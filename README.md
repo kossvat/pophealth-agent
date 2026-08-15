@@ -33,9 +33,16 @@ flowchart LR
 
 Design decisions worth defending in an interview:
 
-- **The LLM is treated as an untrusted SQL author.** Every generated statement passes a
-  deterministic guard: sqlglot AST parse, single statement only, SELECT-only, DDL/DML/
-  command nodes rejected, row limit clamped. No regex theater.
+- **The LLM is treated as an untrusted SQL author, with defense in depth.**
+  Layer 1 is a deterministic sqlglot AST guard: single statement, SELECT-only roots,
+  side-effecting nodes rejected (including SELECT INTO, ATTACH, COPY, SET, PRAGMA),
+  every FROM source checked against a table allowlist (which kills read_csv/read_text/
+  glob file readers, stages, and cross-database references), a blocklist for
+  side-effecting functions, an absolute row cap that survives LIMIT PERCENT tricks,
+  and revalidation of the serialized SQL. Layer 2 is the connection itself: agent
+  queries run on a read-only DuckDB connection with `enable_external_access=false`
+  (on Snowflake, a SELECT-only runtime role), so even a guard bypass cannot write,
+  read files, or leave the schema. No regex theater.
 - **Self-correcting retry loop.** Guard rejections and engine errors are fed back to the
   SQL node with the failing statement and error text, up to 3 attempts, then the agent
   admits failure instead of hallucinating an answer.
@@ -65,9 +72,32 @@ pophealth ask "What are the 5 most common chronic conditions in patients over 65
 ### Snowflake
 
 Set `POPHEALTH_BACKEND=snowflake` and the `SNOWFLAKE_*` variables in `.env`
-(a [free trial](https://signup.snowflake.com) is enough), create the database and schema,
-then `pophealth load`. Loading uses an internal stage, `INFER_SCHEMA` table templates and
-`COPY INTO ... MATCH_BY_COLUMN_NAME`.
+(a [free trial](https://signup.snowflake.com) is enough). Loading uses a
+session-temporary stage, `INFER_SCHEMA(..., IGNORE_CASE => TRUE)` table templates,
+`COPY INTO ... MATCH_BY_COLUMN_NAME` into a staging table, and an atomic `SWAP`.
+PII columns are stripped from CSVs before upload.
+
+Least-privilege setup (run once as an admin; the agent runtime never sees more
+than SELECT):
+
+```sql
+CREATE DATABASE POPHEALTH;
+CREATE SCHEMA POPHEALTH.CLINICAL;
+CREATE ROLE POPHEALTH_LOADER;
+CREATE ROLE POPHEALTH_READONLY;
+GRANT USAGE ON WAREHOUSE COMPUTE_WH TO ROLE POPHEALTH_LOADER;
+GRANT USAGE ON WAREHOUSE COMPUTE_WH TO ROLE POPHEALTH_READONLY;
+GRANT USAGE ON DATABASE POPHEALTH TO ROLE POPHEALTH_LOADER;
+GRANT USAGE ON DATABASE POPHEALTH TO ROLE POPHEALTH_READONLY;
+GRANT ALL ON SCHEMA POPHEALTH.CLINICAL TO ROLE POPHEALTH_LOADER;
+GRANT USAGE ON SCHEMA POPHEALTH.CLINICAL TO ROLE POPHEALTH_READONLY;
+GRANT SELECT ON FUTURE TABLES IN SCHEMA POPHEALTH.CLINICAL TO ROLE POPHEALTH_READONLY;
+GRANT ROLE POPHEALTH_LOADER TO USER <you>;
+GRANT ROLE POPHEALTH_READONLY TO USER <you>;
+```
+
+`SNOWFLAKE_ROLE` (loader) is used by `pophealth load`; `SNOWFLAKE_RUNTIME_ROLE`
+(read-only) is used by `ask` and `eval`.
 
 ## Eval
 

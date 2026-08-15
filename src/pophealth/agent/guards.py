@@ -1,9 +1,21 @@
 """SQL safety guards. Deterministic, no LLM involved.
 
 The generated SQL is executed against a database, so we treat the LLM as an
-untrusted SQL author: single statement, SELECT-only, no DDL/DML, no side
-effects, row limit enforced. sqlglot gives us a real AST instead of regex
-guessing.
+untrusted SQL author. Defense layers implemented here (the database layer adds
+read-only connections and disabled external access on top):
+
+1. Single statement, SELECT/set-operation root only.
+2. Reject side-effecting node classes (DDL/DML, ATTACH, COPY, SET, PRAGMA,
+   INSTALL, SELECT INTO, ...).
+3. Table allowlist: every FROM source must be a plain, unqualified table from
+   the clinical allowlist or a CTE defined in the query. Table functions
+   (read_csv, read_text, glob, ...) and cross-database references are rejected.
+4. Function blocklist for known side-effecting or environment-reading calls.
+5. Row limit: kept only when it is a plain integer within the cap, otherwise
+   the whole query is wrapped in an absolute outer LIMIT (this also neutralizes
+   LIMIT ... PERCENT and WITH TIES).
+6. The serialized output is reparsed and revalidated, so serialization
+   surprises (e.g. INTO becoming CREATE TABLE AS) cannot slip through.
 """
 
 from __future__ import annotations
@@ -13,17 +25,76 @@ from dataclasses import dataclass
 import sqlglot
 from sqlglot import exp
 
-FORBIDDEN_NODES: tuple[type[exp.Expression], ...] = (
-    exp.Insert,
-    exp.Update,
-    exp.Delete,
-    exp.Drop,
-    exp.Create,
-    exp.Alter,
-    exp.Merge,
-    exp.Grant,
-    exp.Command,  # catches SET, CALL, COPY, ATTACH and other raw commands
-    exp.TruncateTable,
+_FORBIDDEN_NAMES = [
+    "Insert",
+    "Update",
+    "Delete",
+    "Drop",
+    "Create",
+    "Alter",
+    "Merge",
+    "Grant",
+    "Command",
+    "TruncateTable",
+    "Into",
+    "Attach",
+    "Detach",
+    "Copy",
+    "Set",
+    "Pragma",
+    "Use",
+    "Install",
+    "Analyze",
+    "Call",
+    "Transaction",
+    "Commit",
+    "Rollback",
+]
+# Built with getattr so a sqlglot upgrade that renames a class fails safe(ish)
+# instead of crashing import; revalidation still guards the serialized SQL.
+FORBIDDEN_NODES: tuple[type[exp.Expression], ...] = tuple(
+    cls for name in _FORBIDDEN_NAMES if (cls := getattr(exp, name, None)) is not None
+)
+
+FORBIDDEN_FUNCTIONS = {
+    # side effects / environment
+    "nextval",
+    "currval",
+    "checkpoint",
+    "force_checkpoint",
+    "enable_logging",
+    "disable_logging",
+    "write_log",
+    "sleep",
+    "sleep_ms",
+    "getenv",
+    "current_setting",
+    "set_config",
+    "pg_sleep",
+    "system$wait",
+    # file/external readers (also blocked as table sources; belt and braces)
+    "read_text",
+    "read_blob",
+    "read_csv",
+    "read_csv_auto",
+    "read_json",
+    "read_json_auto",
+    "read_json_objects",
+    "read_ndjson",
+    "read_ndjson_auto",
+    "read_parquet",
+    "parquet_scan",
+    "glob",
+    "sniff_csv",
+    "duckdb_settings",
+    "duckdb_secrets",
+    "which_secret",
+}
+
+_SET_OP_TYPES: tuple[type[exp.Expression], ...] = tuple(
+    cls
+    for name in ("SetOperation", "Union", "Intersect", "Except")
+    if (cls := getattr(exp, name, None)) is not None
 )
 
 
@@ -34,8 +105,33 @@ class GuardResult:
     error: str | None = None
 
 
-def validate_sql(sql: str, dialect: str, row_limit: int = 1000) -> GuardResult:
+def validate_sql(
+    sql: str,
+    dialect: str,
+    row_limit: int = 1000,
+    allowed_tables: set[str] | None = None,
+) -> GuardResult:
     """Validate and normalize generated SQL. Returns rewritten SQL with a LIMIT."""
+    checked = _parse_and_check(sql, dialect, allowed_tables)
+    if isinstance(checked, GuardResult):
+        return checked
+
+    limited = _ensure_limit(checked, row_limit)
+    final_sql = limited.sql(dialect=dialect)
+
+    # Revalidate what we will actually execute.
+    rechecked = _parse_and_check(final_sql, dialect, allowed_tables)
+    if isinstance(rechecked, GuardResult):
+        return GuardResult(
+            ok=False, sql=final_sql, error=f"Rewritten SQL failed revalidation: {rechecked.error}"
+        )
+    return GuardResult(ok=True, sql=final_sql)
+
+
+def _parse_and_check(
+    sql: str, dialect: str, allowed_tables: set[str] | None
+) -> exp.Expression | GuardResult:
+    """Return the root expression, or a failed GuardResult."""
     try:
         statements = sqlglot.parse(sql, read=dialect)
     except sqlglot.errors.ParseError as e:
@@ -47,28 +143,82 @@ def validate_sql(sql: str, dialect: str, row_limit: int = 1000) -> GuardResult:
             ok=False, sql=sql, error=f"Expected exactly one statement, got {len(statements)}"
         )
 
-    tree = statements[0]
-    root = tree.unnest() if isinstance(tree, exp.Paren) else tree
-    if not isinstance(root, (exp.Select, exp.Union)):
+    root = statements[0]
+    while isinstance(root, (exp.Paren, exp.Subquery)):
+        inner = root.unnest()
+        if inner is root:
+            break
+        root = inner
+    if not isinstance(root, (exp.Select, *_SET_OP_TYPES)):
         return GuardResult(ok=False, sql=sql, error="Only SELECT queries are allowed")
+
+    cte_names = {cte.alias_or_name.lower() for cte in root.find_all(exp.CTE)}
+    allowed = {t.lower() for t in allowed_tables} if allowed_tables is not None else None
 
     for node in root.walk():
         if isinstance(node, FORBIDDEN_NODES):
             return GuardResult(
                 ok=False, sql=sql, error=f"Forbidden operation: {type(node).__name__}"
             )
+        if isinstance(node, exp.Table):
+            err = _check_table(node, allowed, cte_names)
+            if err:
+                return GuardResult(ok=False, sql=sql, error=err)
+        if isinstance(node, (exp.Func, exp.Anonymous)):
+            name = (node.name or "").lower()
+            if name in FORBIDDEN_FUNCTIONS:
+                return GuardResult(ok=False, sql=sql, error=f"Forbidden function: {name}")
+    return root
 
-    limited = _ensure_limit(root, row_limit)
-    return GuardResult(ok=True, sql=limited.sql(dialect=dialect))
+
+def _check_table(node: exp.Table, allowed: set[str] | None, cte_names: set[str]) -> str | None:
+    if node.args.get("db") or node.args.get("catalog"):
+        return f"Qualified table reference not allowed: {node.sql()}"
+    if not isinstance(node.this, exp.Identifier):
+        # read_csv(...), stages, quoted-path shorthand, etc.
+        return f"Only plain table references are allowed, got: {node.sql()}"
+    name = node.name.lower()
+    if name in cte_names:
+        return None
+    if allowed is not None and name not in allowed:
+        return f"Table not in allowlist: {node.name}"
+    return None
 
 
-def _ensure_limit(root: exp.Select | exp.Union, row_limit: int) -> exp.Expression:
-    existing = root.args.get("limit")
-    if existing is not None:
+def _ensure_limit(root: exp.Expression, row_limit: int) -> exp.Expression:
+    """Keep a plain integer LIMIT within the cap; otherwise wrap in an outer LIMIT."""
+    limit_node = root.args.get("limit")
+    if limit_node is not None and _is_plain_int_limit(limit_node, row_limit):
+        return root
+    if limit_node is None:
+        fetch = root.args.get("fetch")
+        if fetch is not None and not _is_plain_int_limit(fetch, row_limit):
+            return _wrap_with_limit(root, row_limit)
+        if fetch is not None:
+            return root
         try:
-            current = int(existing.expression.this)
-            if current <= row_limit:
-                return root
-        except (TypeError, ValueError, AttributeError):
-            pass
-    return root.limit(row_limit)
+            return root.limit(row_limit)
+        except AttributeError:
+            return _wrap_with_limit(root, row_limit)
+    return _wrap_with_limit(root, row_limit)
+
+
+def _is_plain_int_limit(node: exp.Expression, row_limit: int) -> bool:
+    # Any extra modifiers (PERCENT, WITH TIES, expressions) fail this check
+    # and force the absolute outer wrap.
+    for key, value in node.args.items():
+        if key in ("this", "expression"):
+            continue
+        if value:
+            return False
+    expression = node.args.get("expression") or node.args.get("this")
+    if not isinstance(expression, exp.Literal) or not expression.is_int:
+        return False
+    try:
+        return int(expression.this) <= row_limit
+    except (TypeError, ValueError):
+        return False
+
+
+def _wrap_with_limit(root: exp.Expression, row_limit: int) -> exp.Expression:
+    return exp.select("*").from_(root.subquery("_pophealth_capped")).limit(row_limit)

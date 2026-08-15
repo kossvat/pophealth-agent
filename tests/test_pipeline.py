@@ -59,6 +59,29 @@ def test_missing_tables_skipped(backend, csv_dir):
     assert loaded == ["patients"]
 
 
+def test_unknown_table_rejected(backend, csv_dir):
+    with pytest.raises(ValueError, match="Unknown tables"):
+        load_duckdb(backend, csv_dir, tables=["patients", "payroll"])
+
+
+def test_reload_is_idempotent(backend, csv_dir):
+    load_duckdb(backend, csv_dir)
+    load_duckdb(backend, csv_dir)  # CREATE OR REPLACE: no duplicate-table error
+    assert backend.run_query("SELECT COUNT(*) FROM patients").rows[0][0] == 2
+
+
+def test_custom_duckdb_path_parent_created(tmp_path):
+    from pophealth.db.connect import DuckDBBackend
+
+    nested = tmp_path / "deep" / "nested" / "db.duckdb"
+    b = DuckDBBackend(path=str(nested))
+    try:
+        b.execute("CREATE TABLE t (a INT)")
+        assert nested.exists()
+    finally:
+        b.close()
+
+
 def test_schema_card_reflects_db(backend, csv_dir):
     load_duckdb(backend, csv_dir)
     card = build_schema_card(backend)

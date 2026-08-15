@@ -29,9 +29,17 @@ TABLE_HINTS = {
 }
 
 
+def allowed_tables(backend: Backend) -> set[str]:
+    """Tables the agent may see and query: present in the DB AND on the allowlist."""
+    from pophealth.pipeline.load import TABLES
+
+    allow = {t.lower() for t in TABLES}
+    return {t for t in backend.list_tables() if t.lower() in allow}
+
+
 def build_schema_card(backend: Backend) -> str:
     lines: list[str] = [f"SQL dialect: {backend.dialect}", "", "Tables:"]
-    for table in backend.list_tables():
+    for table in sorted(allowed_tables(backend)):
         cols = backend.describe_table(table)
         col_desc = ", ".join(f"{name} {dtype}" for name, dtype in cols)
         hint = TABLE_HINTS.get(table.lower(), "")

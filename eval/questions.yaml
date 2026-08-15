@@ -119,7 +119,7 @@
   check_sql: >
     SELECT COUNT(DISTINCT c.PATIENT) FROM conditions c
     JOIN patients p ON c.PATIENT = p.Id
-    WHERE c.DESCRIPTION ILIKE '%asthma%' AND c.START < p.BIRTHDATE + INTERVAL 18 YEAR
+    WHERE c.DESCRIPTION ILIKE '%asthma%' AND c.START < p.BIRTHDATE + INTERVAL '18 years'
 
 - id: wellness-by-year
   question: How many wellness encounters started in each year from 2020 through 2025?

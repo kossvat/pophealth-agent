@@ -22,13 +22,28 @@ OUTPUT_DIR = PROJECT_ROOT / "data" / "synthea"
 
 def ensure_jar(jar_path: Path = JAR_PATH) -> Path:
     if jar_path.exists():
+        _verify_jar(jar_path)
         return jar_path
     jar_path.parent.mkdir(parents=True, exist_ok=True)
+    # Download to a temp name and rename only after verification, so a partial
+    # or failed download is never mistaken for a valid jar on the next run.
+    tmp_path = jar_path.with_suffix(".jar.part")
     subprocess.run(
-        ["curl", "-L", "--fail", "-o", str(jar_path), SYNTHEA_JAR_URL],
+        ["curl", "-L", "--fail", "-o", str(tmp_path), SYNTHEA_JAR_URL],
         check=True,
     )
+    _verify_jar(tmp_path)
+    tmp_path.rename(jar_path)
     return jar_path
+
+
+def _verify_jar(path: Path) -> None:
+    with path.open("rb") as f:
+        magic = f.read(2)
+    if magic != b"PK":
+        raise RuntimeError(
+            f"{path} is not a valid jar (bad magic bytes); delete it and re-download"
+        )
 
 
 def generate(

@@ -32,7 +32,8 @@ class Settings:
     sf_warehouse: str = field(default_factory=lambda: _env("SNOWFLAKE_WAREHOUSE", "COMPUTE_WH"))
     sf_database: str = field(default_factory=lambda: _env("SNOWFLAKE_DATABASE", "POPHEALTH"))
     sf_schema: str = field(default_factory=lambda: _env("SNOWFLAKE_SCHEMA", "CLINICAL"))
-    sf_role: str = field(default_factory=lambda: _env("SNOWFLAKE_ROLE", "ACCOUNTADMIN"))
+    sf_role: str = field(default_factory=lambda: _env("SNOWFLAKE_ROLE"))
+    sf_runtime_role: str = field(default_factory=lambda: _env("SNOWFLAKE_RUNTIME_ROLE"))
 
 
 def get_settings() -> Settings:

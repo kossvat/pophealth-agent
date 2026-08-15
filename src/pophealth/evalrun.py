@@ -14,8 +14,11 @@ LLM-as-judge for correctness.
 from __future__ import annotations
 
 import json
+import math
 import statistics
+from collections import Counter
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import yaml
@@ -32,10 +35,26 @@ PRICE_IN_PER_MTOK = 3.00
 PRICE_OUT_PER_MTOK = 15.00
 
 
-def _normalize_scalar(value) -> str:
-    if isinstance(value, float) and value.is_integer():
-        value = int(value)
-    return str(value)
+def _normalize_value(value) -> tuple:
+    """Type-aware normalization: numbers compare as numbers (with float-noise
+    quantization), text as text, NULL as NULL. int 1 != str '1'."""
+    if value is None:
+        return ("null",)
+    if isinstance(value, bool):
+        return ("bool", value)
+    if isinstance(value, (int, float, Decimal)):
+        if isinstance(value, float) and math.isnan(value):
+            return ("nan",)
+        try:
+            d = Decimal(str(value)).quantize(Decimal("1e-9"))
+        except InvalidOperation:  # infinities
+            return ("inf", str(value))
+        return ("num", d.normalize())
+    return ("str", str(value))
+
+
+def _norm_row(row: tuple) -> tuple:
+    return tuple(_normalize_value(v) for v in row)
 
 
 def _compare(match: str, agent_rows: list[tuple], truth_rows: list[tuple]) -> tuple[bool, str]:
@@ -43,19 +62,26 @@ def _compare(match: str, agent_rows: list[tuple], truth_rows: list[tuple]) -> tu
         ok = len(agent_rows) == len(truth_rows)
         return ok, "" if ok else f"rowcount {len(agent_rows)} != {len(truth_rows)}"
     if match == "scalar":
-        if not agent_rows or not agent_rows[0]:
-            return False, "agent returned no rows"
-        if not truth_rows or not truth_rows[0]:
-            return False, "ground truth returned no rows"
-        a = _normalize_scalar(agent_rows[0][0])
-        t = _normalize_scalar(truth_rows[0][0])
+        if len(agent_rows) != 1 or len(agent_rows[0]) != 1:
+            return False, (
+                f"expected exactly one row with one column, got "
+                f"{len(agent_rows)} rows x {len(agent_rows[0]) if agent_rows else 0} cols"
+            )
+        if len(truth_rows) != 1 or len(truth_rows[0]) != 1:
+            return False, "ground truth is not a 1x1 result; fix the eval case"
+        a = _normalize_value(agent_rows[0][0])
+        t = _normalize_value(truth_rows[0][0])
         ok = a == t
-        return ok, "" if ok else f"scalar {a} != {t}"
+        return ok, "" if ok else f"scalar {agent_rows[0][0]!r} != {truth_rows[0][0]!r}"
     if match == "set":
-        a = {tuple(_normalize_scalar(v) for v in row) for row in agent_rows}
-        t = {tuple(_normalize_scalar(v) for v in row) for row in truth_rows}
+        a = Counter(_norm_row(row) for row in agent_rows)
+        t = Counter(_norm_row(row) for row in truth_rows)
         ok = a == t
-        return ok, "" if ok else f"set mismatch (agent {len(a)} rows, truth {len(t)} rows)"
+        return ok, (
+            ""
+            if ok
+            else f"multiset mismatch (agent {len(agent_rows)} rows, truth {len(truth_rows)} rows)"
+        )
     return False, f"unknown match mode: {match}"
 
 
@@ -71,37 +97,51 @@ def run_eval(
     if limit:
         cases_spec = cases_spec[:limit]
 
-    backend = get_backend()
+    backend = get_backend(read_only=True)
     results: list[dict] = []
     try:
+        # Compute every ground truth BEFORE any paid LLM call: this validates
+        # the YAML and the truth SQL for free, and a broken case aborts the run
+        # before it spends money.
+        truths = {}
+        for case in cases_spec:
+            truth = backend.run_query(case["check_sql"])
+            if len(truth.rows) > settings.row_limit:
+                raise ValueError(
+                    f"eval case {case['id']}: ground truth returns {len(truth.rows)} rows, "
+                    f"more than the agent's row cap ({settings.row_limit}); the case "
+                    "cannot be passed. Tighten the question."
+                )
+            truths[case["id"]] = truth
+
         graph = build_graph(backend)
+        aborted: Exception | None = None
         for case in cases_spec:
             try:
                 state = ask(graph, case["question"], thread_id=f"eval-{case['id']}")
-            except Exception as e:  # one crashed case must not kill the paid run
+            except Exception as e:
+                # Fail the case, but abort on infrastructure errors: every
+                # remaining paid call would fail the same way. Partial results
+                # are still written below before the exception propagates.
                 state = {"error": f"agent exception: {e}", "attempts": 0}
+                fatal = getattr(e, "status_code", None) in (401, 403, 429)
+                if fatal or "authentication" in str(e).lower():
+                    results.append(_case_result(case, state, False, str(e)))
+                    aborted = e
+                    break
             reason = ""
             if state.get("error") or not state.get("sql"):
                 ok, reason = False, state.get("error") or "no sql produced"
             else:
-                truth = backend.run_query(case["check_sql"])
                 ok, reason = _compare(
-                    case.get("match", "scalar"), state.get("rows", []), truth.rows
+                    case.get("match", "scalar"), state.get("rows", []), truths[case["id"]].rows
                 )
-            results.append(
-                {
-                    "id": case["id"],
-                    "ok": ok,
-                    "reason": reason,
-                    "sql": state.get("sql", ""),
-                    "latency_s": state.get("latency_s", 0.0),
-                    "attempts": state.get("attempts", 0),
-                    "input_tokens": state.get("input_tokens", 0),
-                    "output_tokens": state.get("output_tokens", 0),
-                }
-            )
+            results.append(_case_result(case, state, ok, reason))
     finally:
         backend.close()
+
+    if not results:
+        raise RuntimeError("No eval cases matched the filters")
 
     tin = sum(r["input_tokens"] for r in results)
     tout = sum(r["output_tokens"] for r in results)
@@ -119,5 +159,22 @@ def run_eval(
     }
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     out_path = RESULTS_DIR / f"eval-{datetime.now(UTC):%Y%m%d-%H%M%S}.json"
-    out_path.write_text(json.dumps({"summary": summary, "cases": results}, indent=2))
+    tmp_path = out_path.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps({"summary": summary, "cases": results}, indent=2))
+    tmp_path.rename(out_path)
+    if aborted is not None:
+        raise aborted
     return {"summary": summary, "cases": results}
+
+
+def _case_result(case: dict, state: dict, ok: bool, reason: str) -> dict:
+    return {
+        "id": case["id"],
+        "ok": ok,
+        "reason": reason,
+        "sql": state.get("sql", ""),
+        "latency_s": state.get("latency_s", 0.0),
+        "attempts": state.get("attempts", 0),
+        "input_tokens": state.get("input_tokens", 0),
+        "output_tokens": state.get("output_tokens", 0),
+    }

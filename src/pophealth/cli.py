@@ -8,8 +8,6 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from pophealth.config import get_settings
-
 app = typer.Typer(help="Population health analytics agent", no_args_is_help=True)
 console = Console()
 
@@ -34,6 +32,7 @@ def load(
     """Load Synthea CSVs into the configured backend (duckdb or snowflake)."""
     from pophealth.db.connect import get_backend
     from pophealth.pipeline.load import load as load_csvs
+    from pophealth.pipeline.load import quote_ident
     from pophealth.pipeline.synthea import OUTPUT_DIR
 
     csv_dir = csv_dir or OUTPUT_DIR / "csv"
@@ -42,8 +41,11 @@ def load(
         loaded = load_csvs(backend, csv_dir)
         console.print(f"[green]Loaded {len(loaded)} tables into {backend.dialect}:[/green]")
         for t in loaded:
-            n = backend.run_query(f'SELECT COUNT(*) FROM "{t}"').rows[0][0]
+            n = backend.run_query(f"SELECT COUNT(*) FROM {quote_ident(t)}").rows[0][0]
             console.print(f"  {t}: {n:,} rows")
+    except (FileNotFoundError, ValueError) as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=1) from e
     finally:
         backend.close()
 
@@ -54,7 +56,7 @@ def schema():
     from pophealth.agent.schema_card import build_schema_card
     from pophealth.db.connect import get_backend
 
-    backend = get_backend()
+    backend = get_backend(read_only=True)
     try:
         console.print(build_schema_card(backend))
     finally:
@@ -72,7 +74,7 @@ def ask(
     from pophealth.agent.graph import build_graph
     from pophealth.db.connect import get_backend
 
-    backend = get_backend()
+    backend = get_backend(read_only=True)
     try:
         graph = build_graph(backend)
         state = run_ask(graph, question, thread_id=thread)
@@ -120,8 +122,6 @@ def eval(
         f"est. cost: ${s['est_cost_usd']:.2f}"
     )
 
-
-settings = get_settings()
 
 if __name__ == "__main__":
     app()
