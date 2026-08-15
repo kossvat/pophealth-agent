@@ -1,0 +1,80 @@
+# Text-to-SQL eval set. Ground truth SQL is validated against the same
+# database the agent queries, so grading is deterministic.
+# match modes: scalar (first cell), set (unordered row set), rowcount.
+
+- id: total-patients
+  question: How many patients are in the database?
+  match: scalar
+  check_sql: SELECT COUNT(*) FROM patients
+
+- id: living-patients
+  question: How many patients are still alive?
+  match: scalar
+  check_sql: SELECT COUNT(*) FROM patients WHERE DEATHDATE IS NULL
+
+- id: gender-split
+  question: How many patients of each gender are there?
+  match: set
+  check_sql: SELECT GENDER, COUNT(*) FROM patients GROUP BY GENDER
+
+- id: top5-conditions
+  question: What are the 5 most common diagnoses and how many patients have each?
+  match: set
+  check_sql: >
+    SELECT DESCRIPTION, COUNT(DISTINCT PATIENT) AS n FROM conditions
+    GROUP BY DESCRIPTION ORDER BY n DESC, DESCRIPTION LIMIT 5
+
+- id: diabetics-count
+  question: How many distinct patients have ever been diagnosed with type 2 diabetes?
+  match: scalar
+  check_sql: >
+    SELECT COUNT(DISTINCT PATIENT) FROM conditions
+    WHERE DESCRIPTION ILIKE '%diabetes mellitus type 2%'
+
+- id: metformin-patients
+  question: How many distinct patients have ever been prescribed metformin?
+  match: scalar
+  check_sql: >
+    SELECT COUNT(DISTINCT PATIENT) FROM medications
+    WHERE DESCRIPTION ILIKE '%metformin%'
+
+- id: diabetic-hypertension-overlap
+  question: How many patients have both type 2 diabetes and hypertension diagnoses?
+  match: scalar
+  check_sql: >
+    SELECT COUNT(*) FROM (
+      SELECT PATIENT FROM conditions WHERE DESCRIPTION ILIKE '%diabetes mellitus type 2%'
+      INTERSECT
+      SELECT PATIENT FROM conditions WHERE DESCRIPTION ILIKE '%hypertension%'
+    )
+
+- id: encounters-by-class
+  question: How many encounters are there of each encounter class?
+  match: set
+  check_sql: SELECT ENCOUNTERCLASS, COUNT(*) FROM encounters GROUP BY ENCOUNTERCLASS
+
+- id: avg-encounter-cost-emergency
+  question: What is the average total claim cost of emergency encounters, rounded to 2 decimals?
+  match: scalar
+  check_sql: >
+    SELECT ROUND(AVG(TOTAL_CLAIM_COST), 2) FROM encounters
+    WHERE ENCOUNTERCLASS = 'emergency'
+
+- id: top3-cities
+  question: Which 3 cities have the most patients?
+  match: set
+  check_sql: >
+    SELECT CITY, COUNT(*) AS n FROM patients GROUP BY CITY
+    ORDER BY n DESC, CITY LIMIT 3
+
+- id: active-conditions
+  question: How many condition records are currently active (no stop date)?
+  match: scalar
+  check_sql: SELECT COUNT(*) FROM conditions WHERE STOP IS NULL
+
+- id: immunized-patients
+  question: How many distinct patients have received at least one influenza vaccine?
+  match: scalar
+  check_sql: >
+    SELECT COUNT(DISTINCT PATIENT) FROM immunizations
+    WHERE DESCRIPTION ILIKE '%influenza%'

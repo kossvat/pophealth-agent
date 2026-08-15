@@ -1,0 +1,186 @@
+"""LangGraph graph: plan, generate SQL, guard, execute, synthesize.
+
+Flow:
+    plan -> sql_gen -> guard -> execute -> answer
+                 ^        |         |
+                 +--------+---------+   (on guard/execution failure, retry
+                                         sql_gen with the error in context,
+                                         up to settings.max_sql_attempts)
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Annotated, Literal, TypedDict
+
+from langchain_anthropic import ChatAnthropic
+from langchain_core.messages import HumanMessage, SystemMessage
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.graph import END, START, StateGraph
+
+from pophealth.agent import prompts
+from pophealth.agent.guards import validate_sql
+from pophealth.agent.schema_card import build_schema_card
+from pophealth.config import Settings, get_settings
+from pophealth.db.connect import Backend
+
+
+def _keep_last(a, b):
+    return b
+
+
+class AgentState(TypedDict, total=False):
+    question: str
+    schema_card: str
+    plan: str
+    sql: Annotated[str, _keep_last]
+    error: Annotated[str | None, _keep_last]
+    attempts: Annotated[int, _keep_last]
+    columns: list[str]
+    rows: list[tuple]
+    answer: str
+    latency_s: float
+    input_tokens: int
+    output_tokens: int
+
+
+def build_graph(backend: Backend, settings: Settings | None = None):
+    settings = settings or get_settings()
+    llm = ChatAnthropic(model=settings.model, max_tokens=2000, temperature=0)
+    schema_card = build_schema_card(backend)
+
+    def _track(state: AgentState, response) -> dict:
+        usage = getattr(response, "usage_metadata", None) or {}
+        return {
+            "input_tokens": state.get("input_tokens", 0) + usage.get("input_tokens", 0),
+            "output_tokens": state.get("output_tokens", 0) + usage.get("output_tokens", 0),
+        }
+
+    def plan_node(state: AgentState) -> dict:
+        response = llm.invoke(
+            [
+                SystemMessage(content=prompts.PLANNER_SYSTEM),
+                HumanMessage(
+                    content=f"Schema:\n{schema_card}\n\nQuestion: {state['question']}"
+                ),
+            ]
+        )
+        return {"plan": response.content, "schema_card": schema_card, **_track(state, response)}
+
+    def sql_node(state: AgentState) -> dict:
+        error_context = ""
+        if state.get("error"):
+            error_context = prompts.ERROR_CONTEXT.format(
+                sql=state.get("sql", ""), error=state["error"]
+            )
+        response = llm.invoke(
+            [
+                SystemMessage(content=prompts.SQL_SYSTEM.format(dialect=backend.dialect)),
+                HumanMessage(
+                    content=prompts.SQL_USER.format(
+                        schema_card=schema_card,
+                        plan=state.get("plan", ""),
+                        question=state["question"],
+                        error_context=error_context,
+                    )
+                ),
+            ]
+        )
+        sql = _strip_fences(response.content)
+        return {
+            "sql": sql,
+            "error": None,
+            "attempts": state.get("attempts", 0) + 1,
+            **_track(state, response),
+        }
+
+    def guard_node(state: AgentState) -> dict:
+        result = validate_sql(state["sql"], backend.dialect, settings.row_limit)
+        if not result.ok:
+            return {"error": result.error}
+        return {"sql": result.sql, "error": None}
+
+    def execute_node(state: AgentState) -> dict:
+        try:
+            res = backend.run_query(state["sql"])
+        except Exception as e:  # engine errors feed the retry loop
+            return {"error": f"Execution error: {e}"}
+        return {"columns": res.columns, "rows": res.rows, "error": None}
+
+    def answer_node(state: AgentState) -> dict:
+        if state.get("error"):
+            return {
+                "answer": prompts.FAILURE_ANSWER.format(
+                    attempts=state.get("attempts", 0), error=state["error"]
+                )
+            }
+        shown = 50
+        rows = state.get("rows", [])
+        rows_text = "\n".join(str(r) for r in rows[:shown])
+        response = llm.invoke(
+            [
+                SystemMessage(content=prompts.ANSWER_SYSTEM),
+                HumanMessage(
+                    content=prompts.ANSWER_USER.format(
+                        question=state["question"],
+                        sql=state["sql"],
+                        columns=state.get("columns", []),
+                        row_count=len(rows),
+                        shown=min(shown, len(rows)),
+                        rows=rows_text,
+                    )
+                ),
+            ]
+        )
+        return {"answer": response.content, **_track(state, response)}
+
+    def after_guard(state: AgentState) -> Literal["execute", "sql_gen", "answer"]:
+        if not state.get("error"):
+            return "execute"
+        if state.get("attempts", 0) >= settings.max_sql_attempts:
+            return "answer"
+        return "sql_gen"
+
+    def after_execute(state: AgentState) -> Literal["answer", "sql_gen"]:
+        if not state.get("error"):
+            return "answer"
+        if state.get("attempts", 0) >= settings.max_sql_attempts:
+            return "answer"
+        return "sql_gen"
+
+    graph = StateGraph(AgentState)
+    graph.add_node("plan", plan_node)
+    graph.add_node("sql_gen", sql_node)
+    graph.add_node("guard", guard_node)
+    graph.add_node("execute", execute_node)
+    graph.add_node("answer", answer_node)
+
+    graph.add_edge(START, "plan")
+    graph.add_edge("plan", "sql_gen")
+    graph.add_edge("sql_gen", "guard")
+    graph.add_conditional_edges("guard", after_guard)
+    graph.add_conditional_edges("execute", after_execute)
+    graph.add_edge("answer", END)
+
+    return graph.compile(checkpointer=MemorySaver())
+
+
+def ask(app, question: str, thread_id: str = "cli") -> AgentState:
+    start = time.perf_counter()
+    state: AgentState = app.invoke(
+        {"question": question, "attempts": 0},
+        config={"configurable": {"thread_id": thread_id}},
+    )
+    state["latency_s"] = time.perf_counter() - start
+    return state
+
+
+def _strip_fences(text: str) -> str:
+    text = text.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        lines = lines[1:]
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    return text
