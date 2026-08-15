@@ -41,7 +41,10 @@
     WHERE DESCRIPTION ILIKE '%metformin%'
 
 - id: diabetic-hypertension-overlap
-  question: How many patients have both type 2 diabetes and hypertension diagnoses?
+  question: >
+    How many patients have both the primary diagnosis "Diabetes mellitus type 2"
+    itself and a hypertension diagnosis on record (complication conditions caused
+    by diabetes do not count as the diabetes diagnosis)?
   match: scalar
   check_sql: >
     SELECT COUNT(*) FROM (

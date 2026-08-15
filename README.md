@@ -116,15 +116,20 @@ Measured results (claude-sonnet-5, DuckDB backend, 1,146 synthetic patients,
 
 | Run | Accuracy | Median latency | Cost / run |
 |-----|----------|----------------|------------|
-| Initial | 19/20 (95%) | 8.0s | $0.54 |
-| After schema-card fix | 20/20 (100%) | 7.6s | $0.54 |
+| 1: initial | 19/20 (95%) | 8.0s | $0.54 |
+| 2: after schema-card fix | 20/20 (100%) | 7.6s | $0.54 |
+| 3: repeat, next day | 19/20 (95%) | 8.4s | $0.56 |
 
-The one initial failure was instructive: the agent matched diagnosis names by
-substring and swept in complication conditions ("Neuropathy due to type 2 diabetes
-mellitus"), then over-corrected to exact equality and got zero rows, because Synthea
-descriptions carry SNOMED semantic tag suffixes like "(disorder)". The fix was not a
-bigger model but a better schema card: documenting the value format next to the column.
-Every question resolved on the first SQL attempt in both runs.
+Both failures were the same lesson from different angles: clinical concept
+boundaries. The agent matched diagnosis names by substring and swept complication
+conditions ("Neuropathy due to type 2 diabetes mellitus") into "type 2 diabetes",
+or over-corrected to exact equality and got zero rows because Synthea descriptions
+carry SNOMED semantic tag suffixes like "(disorder)". Two fixes followed: the
+schema card now documents the value format next to the column, and two eval
+questions that were genuinely ambiguous about complications were disambiguated.
+Model output is not deterministic, so accuracy is reported per run, not cherry-
+picked: expect 19-20/20 on this set. Every question resolved on the first SQL
+attempt in all three runs.
 
 ## Tests
 

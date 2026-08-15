@@ -1,0 +1,26 @@
+{
+  "summary": {
+    "total": 1,
+    "passed": 1,
+    "accuracy": 1.0,
+    "median_latency_s": 12.004376208002213,
+    "input_tokens": 6750,
+    "output_tokens": 947,
+    "est_cost_usd": 0.034455,
+    "model": "claude-sonnet-5",
+    "backend": "duckdb",
+    "ran_at": "2026-08-15T19:04:48.290422+00:00"
+  },
+  "cases": [
+    {
+      "id": "diabetic-hypertension-overlap",
+      "ok": true,
+      "reason": "",
+      "sql": "WITH diabetes_patients AS (SELECT DISTINCT PATIENT FROM conditions WHERE DESCRIPTION ILIKE 'Diabetes mellitus type 2 (disorder)'), hypertension_patients AS (SELECT DISTINCT PATIENT FROM conditions WHERE DESCRIPTION ILIKE '%Hypertension%') SELECT COUNT(DISTINCT d.PATIENT) AS patients_with_diabetes_and_hypertension FROM diabetes_patients AS d INNER JOIN hypertension_patients AS h ON d.PATIENT = h.PATIENT LIMIT 1000",
+      "latency_s": 12.004376208002213,
+      "attempts": 1,
+      "input_tokens": 6750,
+      "output_tokens": 947
+    }
+  ]
+}
