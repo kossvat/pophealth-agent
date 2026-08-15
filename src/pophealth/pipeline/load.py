@@ -104,8 +104,10 @@ def _strip_pii_csv(csv_path: Path, workdir: Path) -> Path:
 def load_snowflake(
     backend: SnowflakeBackend, csv_dir: Path, tables: list[str] | None = None
 ) -> list[str]:
+    # OR REPLACE + TEMPORARY: the definition can never be stale from a previous
+    # loader version, and it disappears with the session.
     backend.execute(
-        "CREATE FILE FORMAT IF NOT EXISTS synthea_csv TYPE = CSV PARSE_HEADER = TRUE "
+        "CREATE OR REPLACE TEMPORARY FILE FORMAT synthea_csv TYPE = CSV PARSE_HEADER = TRUE "
         "FIELD_OPTIONALLY_ENCLOSED_BY = '\"'"
     )
     # Temporary stage: exists only for this session, dropped automatically,

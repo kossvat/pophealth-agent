@@ -89,6 +89,8 @@ FORBIDDEN_FUNCTIONS = {
     "duckdb_settings",
     "duckdb_secrets",
     "which_secret",
+    "query_table",
+    "query",
 }
 
 _SET_OP_TYPES: tuple[type[exp.Expression], ...] = tuple(
@@ -152,23 +154,71 @@ def _parse_and_check(
     if not isinstance(root, (exp.Select, *_SET_OP_TYPES)):
         return GuardResult(ok=False, sql=sql, error="Only SELECT queries are allowed")
 
-    cte_names = {cte.alias_or_name.lower() for cte in root.find_all(exp.CTE)}
     allowed = {t.lower() for t in allowed_tables} if allowed_tables is not None else None
 
-    for node in root.walk():
-        if isinstance(node, FORBIDDEN_NODES):
-            return GuardResult(
-                ok=False, sql=sql, error=f"Forbidden operation: {type(node).__name__}"
-            )
-        if isinstance(node, exp.Table):
-            err = _check_table(node, allowed, cte_names)
-            if err:
-                return GuardResult(ok=False, sql=sql, error=err)
-        if isinstance(node, (exp.Func, exp.Anonymous)):
-            name = (node.name or "").lower()
-            if name in FORBIDDEN_FUNCTIONS:
-                return GuardResult(ok=False, sql=sql, error=f"Forbidden function: {name}")
+    err = _check_scoped(root, frozenset(), allowed)
+    if err:
+        return GuardResult(ok=False, sql=sql, error=err)
     return root
+
+
+def _check_scoped(
+    node: exp.Expression, visible_ctes: frozenset[str], allowed: set[str] | None
+) -> str | None:
+    """Recursive walk with lexical CTE scoping.
+
+    A CTE alias is visible only after its own definition (or inside it, when
+    the WITH is RECURSIVE). This blocks the shadowing exploit where
+    `WITH payroll AS (SELECT * FROM payroll) ...` resolves the inner reference
+    to a physical table outside the allowlist.
+    """
+    if isinstance(node, FORBIDDEN_NODES):
+        return f"Forbidden operation: {type(node).__name__}"
+    if isinstance(node, exp.Lateral):
+        inner = node.this
+        if not isinstance(inner, (exp.Select, exp.Subquery, *_SET_OP_TYPES)):
+            # LATERAL over a function (query_table & co) sidesteps exp.Table checks
+            return f"LATERAL over a non-subquery is not allowed: {node.sql()}"
+    if isinstance(node, exp.Table):
+        err = _check_table(node, allowed, set(visible_ctes))
+        if err:
+            return err
+    if isinstance(node, (exp.Func, exp.Anonymous)):
+        name = (node.name or "").lower()
+        if name in FORBIDDEN_FUNCTIONS:
+            return f"Forbidden function: {name}"
+
+    local = set(visible_ctes)
+    # sqlglot arg key is "with" in some versions and "with_" in others
+    with_node = node.args.get("with") or node.args.get("with_")
+    if with_node is not None:
+        recursive = bool(with_node.args.get("recursive"))
+        for cte in with_node.expressions:
+            alias = cte.alias_or_name.lower()
+            inner_visible = frozenset(local | {alias}) if recursive else frozenset(local)
+            err = _check_scoped(cte.this, inner_visible, allowed)
+            if err:
+                return err
+            local.add(alias)
+
+    scoped = frozenset(local)
+    for key, child in node.args.items():
+        if key in ("with", "with_"):
+            continue
+        for sub in _iter_expressions(child):
+            err = _check_scoped(sub, scoped, allowed)
+            if err:
+                return err
+    return None
+
+
+def _iter_expressions(value):
+    if isinstance(value, exp.Expression):
+        yield value
+    elif isinstance(value, list):
+        for item in value:
+            if isinstance(item, exp.Expression):
+                yield item
 
 
 def _check_table(node: exp.Table, allowed: set[str] | None, cte_names: set[str]) -> str | None:

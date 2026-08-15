@@ -36,10 +36,11 @@ Design decisions worth defending in an interview:
 - **The LLM is treated as an untrusted SQL author, with defense in depth.**
   Layer 1 is a deterministic sqlglot AST guard: single statement, SELECT-only roots,
   side-effecting nodes rejected (including SELECT INTO, ATTACH, COPY, SET, PRAGMA),
-  every FROM source checked against a table allowlist (which kills read_csv/read_text/
-  glob file readers, stages, and cross-database references), a blocklist for
-  side-effecting functions, an absolute row cap that survives LIMIT PERCENT tricks,
-  and revalidation of the serialized SQL. Layer 2 is the connection itself: agent
+  every FROM source checked against a table allowlist with lexical CTE scoping
+  (which kills read_csv/read_text/glob file readers, stages, cross-database
+  references, LATERAL table functions, and CTE aliases that shadow physical
+  tables), a blocklist for side-effecting functions, an absolute row cap that
+  survives LIMIT PERCENT tricks, and revalidation of the serialized SQL. Layer 2 is the connection itself: agent
   queries run on a read-only DuckDB connection with `enable_external_access=false`
   (on Snowflake, a SELECT-only runtime role), so even a guard bypass cannot write,
   read files, or leave the schema. No regex theater.

@@ -120,6 +120,48 @@ def test_unknown_table_blocked():
     assert not check("SELECT * FROM payroll", ALLOWED).ok
 
 
+def test_lateral_table_function_blocked():
+    assert not check("SELECT * FROM LATERAL query_table('payroll')", ALLOWED).ok
+    assert not check("SELECT * FROM query_table('payroll')", ALLOWED).ok
+
+
+def test_lateral_subquery_allowed():
+    sql = (
+        "SELECT p.Id, c.n FROM patients p, "
+        "LATERAL (SELECT COUNT(*) AS n FROM conditions WHERE PATIENT = p.Id) c"
+    )
+    assert check(sql, ALLOWED).ok
+
+
+def test_cte_shadowing_physical_table_blocked():
+    # Non-recursive self-reference resolves to the physical table: exploit.
+    sql = "WITH payroll AS (SELECT * FROM payroll) SELECT * FROM payroll"
+    assert not check(sql, ALLOWED).ok
+
+
+def test_cte_forward_reference_blocked():
+    sql = "WITH a AS (SELECT * FROM b), b AS (SELECT 1) SELECT * FROM a"
+    assert not check(sql, ALLOWED).ok
+
+
+def test_chained_ctes_pass():
+    sql = "WITH a AS (SELECT Id FROM patients), b AS (SELECT * FROM a) SELECT COUNT(*) FROM b"
+    assert check(sql, ALLOWED).ok
+
+
+def test_recursive_cte_passes():
+    sql = (
+        "WITH RECURSIVE t AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM t WHERE n < 5) "
+        "SELECT * FROM t"
+    )
+    assert check(sql, ALLOWED).ok
+
+
+def test_cte_shadow_in_subquery_blocked():
+    sql = "SELECT * FROM (WITH payroll AS (SELECT * FROM payroll) SELECT * FROM payroll)"
+    assert not check(sql, ALLOWED).ok
+
+
 def test_qualified_table_blocked():
     assert not check("SELECT * FROM otherdb.patients", ALLOWED).ok
     assert not check("SELECT * FROM catalog.schema.patients", ALLOWED).ok

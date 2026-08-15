@@ -92,6 +92,7 @@ def run_eval(
 ) -> dict:
     settings = get_settings()
     cases_spec = yaml.safe_load((questions_file or DEFAULT_QUESTIONS).read_text())
+    _validate_case_ids(cases_spec)
     if only:
         cases_spec = [c for c in cases_spec if c["id"] == only]
     if limit:
@@ -165,6 +166,17 @@ def run_eval(
     if aborted is not None:
         raise aborted
     return {"summary": summary, "cases": results}
+
+
+def _validate_case_ids(cases: list[dict]) -> None:
+    seen: set[str] = set()
+    for case in cases:
+        cid = case.get("id")
+        if not cid:
+            raise ValueError("Every eval case needs a non-empty id")
+        if cid in seen:
+            raise ValueError(f"Duplicate eval case id: {cid}")
+        seen.add(cid)
 
 
 def _case_result(case: dict, state: dict, ok: bool, reason: str) -> dict:

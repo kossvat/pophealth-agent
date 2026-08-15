@@ -99,6 +99,24 @@ class DuckDBBackend:
         self._conn.close()
 
 
+def resolve_snowflake_role(s: Settings, read_only: bool) -> str:
+    """Fail closed: a read-only session must have an explicit read-only role.
+
+    Falling back to the loader (or account default) role would silently hand
+    the untrusted-SQL session write privileges.
+    """
+    if read_only:
+        if not s.sf_runtime_role:
+            raise ValueError(
+                "SNOWFLAKE_RUNTIME_ROLE is not set. The agent runtime requires an "
+                "explicit read-only role; refusing to fall back to the loader role."
+            )
+        return s.sf_runtime_role
+    if not s.sf_role:
+        raise ValueError("SNOWFLAKE_ROLE is not set for the loader connection.")
+    return s.sf_role
+
+
 class SnowflakeBackend:
     dialect = "snowflake"
 
@@ -107,7 +125,7 @@ class SnowflakeBackend:
         from snowflake.connector import errors as sf_errors
 
         s = settings or get_settings()
-        role = s.sf_runtime_role if read_only and s.sf_runtime_role else s.sf_role
+        role = resolve_snowflake_role(s, read_only)
         self._conn = snowflake.connector.connect(
             account=s.sf_account,
             user=s.sf_user,
@@ -115,7 +133,7 @@ class SnowflakeBackend:
             warehouse=s.sf_warehouse,
             database=s.sf_database,
             schema=s.sf_schema,
-            role=role or None,
+            role=role,
             session_parameters={"STATEMENT_TIMEOUT_IN_SECONDS": 60},
         )
         self.query_errors: tuple[type[Exception], ...] = (sf_errors.ProgrammingError,)

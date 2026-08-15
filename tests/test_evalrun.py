@@ -69,3 +69,27 @@ def test_unknown_mode():
     ok, reason = _compare("fuzzy", [(1,)], [(1,)])
     assert not ok
     assert "unknown match mode" in reason
+
+
+def test_duplicate_case_ids_rejected():
+    import pytest
+
+    from pophealth.evalrun import _validate_case_ids
+
+    with pytest.raises(ValueError, match="Duplicate eval case id"):
+        _validate_case_ids([{"id": "a"}, {"id": "b"}, {"id": "a"}])
+    _validate_case_ids([{"id": "a"}, {"id": "b"}])
+
+
+def test_snowflake_readonly_role_fails_closed():
+    import pytest
+
+    from pophealth.config import Settings
+    from pophealth.db.connect import resolve_snowflake_role
+
+    s = Settings(sf_role="LOADER", sf_runtime_role="")
+    with pytest.raises(ValueError, match="SNOWFLAKE_RUNTIME_ROLE"):
+        resolve_snowflake_role(s, read_only=True)
+    assert resolve_snowflake_role(s, read_only=False) == "LOADER"
+    s2 = Settings(sf_role="LOADER", sf_runtime_role="READONLY")
+    assert resolve_snowflake_role(s2, read_only=True) == "READONLY"
