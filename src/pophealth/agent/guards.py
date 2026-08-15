@@ -114,6 +114,19 @@ def validate_sql(
     allowed_tables: set[str] | None = None,
 ) -> GuardResult:
     """Validate and normalize generated SQL. Returns rewritten SQL with a LIMIT."""
+    try:
+        return _validate_sql_inner(sql, dialect, row_limit, allowed_tables)
+    except RecursionError:
+        # Parse/serialize of a pathologically deep query: fail closed.
+        return GuardResult(ok=False, sql=sql, error="Query is too deeply nested")
+
+
+def _validate_sql_inner(
+    sql: str,
+    dialect: str,
+    row_limit: int,
+    allowed_tables: set[str] | None,
+) -> GuardResult:
     checked = _parse_and_check(sql, dialect, allowed_tables)
     if isinstance(checked, GuardResult):
         return checked
@@ -156,69 +169,64 @@ def _parse_and_check(
 
     allowed = {t.lower() for t in allowed_tables} if allowed_tables is not None else None
 
-    err = _check_scoped(root, frozenset(), allowed)
+    err = _check_scoped(root, allowed, dialect)
     if err:
         return GuardResult(ok=False, sql=sql, error=err)
     return root
 
 
-def _check_scoped(
-    node: exp.Expression, visible_ctes: frozenset[str], allowed: set[str] | None
-) -> str | None:
-    """Recursive walk with lexical CTE scoping.
+def _check_scoped(root: exp.Expression, allowed: set[str] | None, dialect: str) -> str | None:
+    """Iterative walk with lexical CTE scoping (explicit stack: deep but
+    parseable expression trees must fail a check, not blow the call stack).
 
-    A CTE alias is visible only after its own definition (or inside it, when
-    the WITH is RECURSIVE). This blocks the shadowing exploit where
+    A CTE alias is visible only after its own definition, or inside it when
+    the WITH is RECURSIVE (on Snowflake the keyword is optional, so there a
+    CTE may always reference itself). This blocks the shadowing exploit where
     `WITH payroll AS (SELECT * FROM payroll) ...` resolves the inner reference
     to a physical table outside the allowlist.
     """
-    if isinstance(node, FORBIDDEN_NODES):
-        return f"Forbidden operation: {type(node).__name__}"
-    if isinstance(node, exp.Lateral):
-        inner = node.this
-        if not isinstance(inner, (exp.Select, exp.Subquery, *_SET_OP_TYPES)):
-            # LATERAL over a function (query_table & co) sidesteps exp.Table checks
-            return f"LATERAL over a non-subquery is not allowed: {node.sql()}"
-    if isinstance(node, exp.Table):
-        err = _check_table(node, allowed, set(visible_ctes))
-        if err:
-            return err
-    if isinstance(node, (exp.Func, exp.Anonymous)):
-        name = (node.name or "").lower()
-        if name in FORBIDDEN_FUNCTIONS:
-            return f"Forbidden function: {name}"
-
-    local = set(visible_ctes)
-    # sqlglot arg key is "with" in some versions and "with_" in others
-    with_node = node.args.get("with") or node.args.get("with_")
-    if with_node is not None:
-        recursive = bool(with_node.args.get("recursive"))
-        for cte in with_node.expressions:
-            alias = cte.alias_or_name.lower()
-            inner_visible = frozenset(local | {alias}) if recursive else frozenset(local)
-            err = _check_scoped(cte.this, inner_visible, allowed)
+    self_ref_ok_without_keyword = dialect == "snowflake"
+    stack: list[tuple[exp.Expression, frozenset[str]]] = [(root, frozenset())]
+    while stack:
+        node, visible = stack.pop()
+        if isinstance(node, FORBIDDEN_NODES):
+            return f"Forbidden operation: {type(node).__name__}"
+        if isinstance(node, exp.Lateral):
+            inner = node.this
+            if not isinstance(inner, (exp.Select, exp.Subquery, *_SET_OP_TYPES)):
+                # LATERAL over a function (query_table & co) sidesteps Table checks
+                return f"LATERAL over a non-subquery is not allowed: {node.sql()}"
+        if isinstance(node, exp.Table):
+            err = _check_table(node, allowed, set(visible))
             if err:
                 return err
-            local.add(alias)
+        if isinstance(node, (exp.Func, exp.Anonymous)):
+            name = (node.name or "").lower()
+            if name in FORBIDDEN_FUNCTIONS:
+                return f"Forbidden function: {name}"
 
-    scoped = frozenset(local)
-    for key, child in node.args.items():
-        if key in ("with", "with_"):
-            continue
-        for sub in _iter_expressions(child):
-            err = _check_scoped(sub, scoped, allowed)
-            if err:
-                return err
+        local = set(visible)
+        # sqlglot arg key is "with" in some versions and "with_" in others
+        with_node = node.args.get("with") or node.args.get("with_")
+        if with_node is not None:
+            allow_self = bool(with_node.args.get("recursive")) or self_ref_ok_without_keyword
+            for cte in with_node.expressions:
+                alias = cte.alias_or_name.lower()
+                inner_visible = frozenset(local | {alias}) if allow_self else frozenset(local)
+                stack.append((cte.this, inner_visible))
+                local.add(alias)
+
+        scoped = frozenset(local)
+        for key, child in node.args.items():
+            if key in ("with", "with_"):
+                continue
+            if isinstance(child, exp.Expression):
+                stack.append((child, scoped))
+            elif isinstance(child, list):
+                for item in child:
+                    if isinstance(item, exp.Expression):
+                        stack.append((item, scoped))
     return None
-
-
-def _iter_expressions(value):
-    if isinstance(value, exp.Expression):
-        yield value
-    elif isinstance(value, list):
-        for item in value:
-            if isinstance(item, exp.Expression):
-                yield item
 
 
 def _check_table(node: exp.Table, allowed: set[str] | None, cte_names: set[str]) -> str | None:

@@ -157,6 +157,23 @@ def test_recursive_cte_passes():
     assert check(sql, ALLOWED).ok
 
 
+def test_snowflake_keywordless_recursive_cte_passes():
+    # Snowflake makes the RECURSIVE keyword optional; self-reference is legit there.
+    sql = (
+        "WITH t AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM t WHERE n < 5) "
+        "SELECT * FROM t"
+    )
+    assert validate_sql(sql, "snowflake", allowed_tables=ALLOWED).ok
+    # On DuckDB the same spelling resolves to a physical table: still blocked.
+    assert not check(sql, ALLOWED).ok
+
+
+def test_deep_expression_fails_closed_not_crashing():
+    sql = "SELECT 1 FROM patients WHERE " + " AND ".join(["1 = 1"] * 1500)
+    r = check(sql, ALLOWED)
+    assert isinstance(r.ok, bool)  # no RecursionError escapes the guard
+
+
 def test_cte_shadow_in_subquery_blocked():
     sql = "SELECT * FROM (WITH payroll AS (SELECT * FROM payroll) SELECT * FROM payroll)"
     assert not check(sql, ALLOWED).ok
