@@ -15,6 +15,8 @@ dependencies = [
     "python-dotenv>=1",
     "rich>=13",
     "pyyaml>=6",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
 ]
 
 [project.optional-dependencies]

@@ -6,9 +6,12 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-load_dotenv()
-
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+# Load the project's .env regardless of the caller's working directory
+# (uvicorn, CLI, tests), then fall back to cwd-based discovery.
+load_dotenv(PROJECT_ROOT / ".env")
+load_dotenv()
 
 
 def _env(name: str, default: str = "") -> str:

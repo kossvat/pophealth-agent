@@ -100,6 +100,17 @@ GRANT ROLE POPHEALTH_READONLY TO USER <you>;
 `SNOWFLAKE_ROLE` (loader) is used by `pophealth load`; `SNOWFLAKE_RUNTIME_ROLE`
 (read-only) is used by `ask` and `eval`.
 
+## Web UI
+
+```bash
+uvicorn pophealth.api:app --app-dir src --port 8765
+```
+
+Then open http://localhost:8765: a minimal chat over the same read-only agent,
+showing the generated SQL, latency, attempts, and token usage for every answer.
+The FastAPI app (`src/pophealth/api.py`) is the same surface that fronts the
+agent behind API Gateway in the AWS phase.
+
 ## Eval
 
 ```bash
